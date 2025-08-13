@@ -1,5 +1,5 @@
 // /.netlify/functions/save-winner.js
-// Función para guardar un ganador en HubSpot
+// Guardar ganador en HubSpot y marcar como participó
 
 exports.handler = async (event, context) => {
     // Configurar CORS
@@ -78,7 +78,7 @@ exports.handler = async (event, context) => {
                         value: email.toLowerCase().trim()
                     }]
                 }],
-                properties: ['email', 'firstname', 'lastname'],
+                properties: ['email', 'participo_ruleta_poli', 'firstname', 'lastname'],
                 limit: 1
             })
         });
@@ -93,10 +93,36 @@ exports.handler = async (event, context) => {
         let contactId;
         let operationType;
 
+        // ⭐ VERIFICACIÓN DE SEGURIDAD: Doble check antes de guardar
+        if (existingContacts.length > 0) {
+            const existingContact = existingContacts[0];
+            
+            // Si ya participó, NO permitir guardar nuevo premio
+            if (existingContact.properties.participo_ruleta_poli === 'true') {
+                console.error('🚨 INTENTO DE PARTICIPACIÓN MÚLTIPLE DETECTADO');
+                return {
+                    statusCode: 400,
+                    headers,
+                    body: JSON.stringify({
+                        success: false,
+                        error: 'Este contacto ya participó anteriormente',
+                        securityAlert: true,
+                        message: 'Intento de participación múltiple bloqueado'
+                    })
+                };
+            }
+            
+            contactId = existingContact.id;
+            operationType = 'updated';
+        } else {
+            operationType = 'created';
+        }
+
         // Preparar propiedades del contacto
         const contactProperties = {
             email: email.toLowerCase().trim(),
             premio_poli_ruleta: prize,
+            participo_ruleta_poli: 'true', // ⭐ MARCAR COMO PARTICIPÓ
             fecha_premio_poli: new Date().toISOString().split('T')[0], // Solo fecha YYYY-MM-DD
             estado_ruleta: 'ganador',
             ip_ultimo_intento: ip || 'unknown',
@@ -111,11 +137,8 @@ exports.handler = async (event, context) => {
             contactProperties.lastname = lastname.trim();
         }
 
-        if (existingContacts.length > 0) {
+        if (contactId) {
             // 2a. ACTUALIZAR contacto existente
-            contactId = existingContacts[0].id;
-            operationType = 'updated';
-            
             console.log(`📝 Actualizando contacto existente: ${contactId}`);
             
             const updateUrl = `https://api.hubapi.com/crm/v3/objects/contacts/${contactId}`;
@@ -136,13 +159,10 @@ exports.handler = async (event, context) => {
                 throw new Error(`Error actualizando contacto: ${updateResponse.status} - ${errorText}`);
             }
 
-            const updateData = await updateResponse.json();
-            console.log('✅ Contacto actualizado exitosamente');
+            console.log('✅ Contacto actualizado y marcado como participó');
 
         } else {
             // 2b. CREAR nuevo contacto
-            operationType = 'created';
-            
             console.log('👤 Creando nuevo contacto');
             
             const createUrl = 'https://api.hubapi.com/crm/v3/objects/contacts';
@@ -168,11 +188,12 @@ exports.handler = async (event, context) => {
 
             const createData = await createResponse.json();
             contactId = createData.id;
-            console.log('✅ Nuevo contacto creado exitosamente');
+            console.log('✅ Nuevo contacto creado y marcado como participó');
         }
 
         // 3. Respuesta exitosa
         console.log(`🎉 Ganador guardado: ${email} - Premio: ${prize}`);
+        console.log(`🔒 Marcado como participó: participo_ruleta_poli = true`);
         
         return {
             statusCode: 200,
@@ -183,7 +204,9 @@ exports.handler = async (event, context) => {
                 operation: operationType,
                 email: email,
                 prize: prize,
-                message: `Ganador ${operationType} exitosamente en HubSpot`
+                participated: true, // ⭐ Confirmación de participación marcada
+                securityStatus: 'protected',
+                message: `Ganador ${operationType} exitosamente y protegido contra participación múltiple`
             })
         };
 

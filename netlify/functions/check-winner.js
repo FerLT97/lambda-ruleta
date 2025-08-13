@@ -1,8 +1,8 @@
 // /.netlify/functions/check-winner.js
-// Función para verificar si un email ya ganó un premio en HubSpot
+// Verificar si un email ya participó en la ruleta (control robusto)
 
 exports.handler = async (event, context) => {
-    // Configurar CORS para permitir requests desde tu dominio
+    // Configurar CORS
     const headers = {
         'Access-Control-Allow-Origin': '*',
         'Access-Control-Allow-Headers': 'Content-Type',
@@ -29,7 +29,7 @@ exports.handler = async (event, context) => {
     }
 
     try {
-        console.log('🔍 Verificando ganador en HubSpot...');
+        console.log('🔍 Verificando participación en HubSpot...');
 
         // Obtener email del request body
         const { email } = JSON.parse(event.body);
@@ -80,6 +80,7 @@ exports.handler = async (event, context) => {
                 properties: [
                     'email', 
                     'premio_poli_ruleta', 
+                    'participo_ruleta_poli', // ⭐ CAMPO CLAVE DE CONTROL
                     'fecha_premio_poli', 
                     'firstname', 
                     'lastname',
@@ -111,6 +112,7 @@ exports.handler = async (event, context) => {
                 statusCode: 200,
                 headers,
                 body: JSON.stringify({
+                    hasParticipated: false,
                     hasWon: false,
                     canPlay: true,
                     isNewContact: true,
@@ -119,39 +121,45 @@ exports.handler = async (event, context) => {
             };
         }
 
-        // Contacto existe, verificar si ya tiene premio
+        // Contacto existe, verificar si ya participó
         const contact = contacts[0];
         const properties = contact.properties;
-        const prize = properties.premio_poli_ruleta;
-
-        // Si ya tiene premio asignado, no puede participar
-        if (prize && prize.trim() !== '' && prize !== null && prize !== 'null') {
-            console.log(`🚫 Email ya ganó un premio: ${prize}`);
+        
+        // ⭐ VERIFICACIÓN PRINCIPAL: ¿Ya participó en la ruleta?
+        const hasParticipated = properties.participo_ruleta_poli === 'true';
+        
+        if (hasParticipated) {
+            const prize = properties.premio_poli_ruleta;
+            
+            console.log(`🚫 Email ya participó anteriormente: ${prize || 'Sin premio registrado'}`);
+            
             return {
                 statusCode: 200,
                 headers,
                 body: JSON.stringify({
+                    hasParticipated: true,
                     hasWon: true,
                     canPlay: false,
-                    prize: prize,
+                    prize: prize || 'Premio anterior',
                     date: properties.fecha_premio_poli,
                     contactName: `${properties.firstname || ''} ${properties.lastname || ''}`.trim(),
-                    message: 'Este email ya ganó un premio anteriormente'
+                    message: 'Este email ya participó en la ruleta anteriormente'
                 })
             };
         }
 
-        // Contacto existe pero sin premio - puede participar
-        console.log('✅ Contacto existe pero sin premio - puede participar');
+        // Contacto existe pero NO ha participado - puede jugar
+        console.log('✅ Contacto existe pero no ha participado - puede jugar');
         return {
             statusCode: 200,
             headers,
             body: JSON.stringify({
+                hasParticipated: false,
                 hasWon: false,
                 canPlay: true,
                 isExistingContact: true,
                 contactId: contact.id,
-                message: 'Contacto existente sin premio, puede participar'
+                message: 'Contacto existente, puede participar por primera vez'
             })
         };
 
@@ -163,6 +171,7 @@ exports.handler = async (event, context) => {
             statusCode: 500,
             headers,
             body: JSON.stringify({
+                hasParticipated: false,
                 hasWon: false,
                 canPlay: true,
                 error: 'Error en verificación, permitiendo participar',
